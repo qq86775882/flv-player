@@ -92,12 +92,29 @@
   .note-edit input { font-size: 13px; padding: 6px 8px; }
   .hint { font-size: 11px; color: #6e7681; line-height: 1.6; margin-top: 10px; }
   .hint code { background: #21262d; padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+  /* 访问密码门 */
+  .gate { position: fixed; inset: 0; z-index: 100; background: rgba(13,17,23,.96); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .gate-card { background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 22px; width: 100%; max-width: 340px; }
+  .gate-card h2 { font-size: 18px; margin-bottom: 6px; }
+  .gate-card p { font-size: 13px; color: #8b949e; margin-bottom: 12px; line-height: 1.6; }
+  .gate-card input { margin-bottom: 12px; }
+  .gate-card .btn { width: 100%; }
+  .gate-msg { font-size: 12px; color: #ff7b72; min-height: 18px; margin-top: 8px; }
 </style>
 </head>
 <body>
+<div class="gate" id="gate">
+  <div class="gate-card">
+    <h2>请输入访问密码</h2>
+    <p>输入访问密码后进入；密码错误也可以进入，但播放列表为空。</p>
+    <input type="password" id="gate-pw" placeholder="访问密码" autocomplete="off">
+    <button class="btn primary" id="gate-enter">进入</button>
+    <div class="gate-msg" id="gate-msg"></div>
+  </div>
+</div>
 <div class="app">
   <h1>FLV 播放列表</h1>
-  <div class="sub">添加 FLV 链接、写备注，点击条目即可播放 · 数据保存在本机浏览器 localStorage<span id="proxy-badge" class="badge-ok" style="display:none">本地代理已启用</span></div>
+  <div class="sub">添加 FLV 链接、写备注，点击条目即可播放 · 播放列表保存在 Netlify Database（所有访问者共享同一份）<span id="proxy-badge" class="badge-ok" style="display:none">本地代理已启用</span></div>
   <div id="warn-file" class="warn" style="display:none">
     当前页面以 <code>file://</code> 方式打开，浏览器会以 <code>origin: null</code> 跨域拉流，只要流服务器没回 <code>Access-Control-Allow-Origin</code> 就会被 CORS 拦截。<br>
     解决办法：在本文件同目录运行 <code>node flv_proxy.js</code>，然后改用 <a href="http://127.0.0.1:8899/" target="_blank">http://127.0.0.1:8899/</a> 打开本页——页面会通过同源 <code>/proxy?url=</code> 转发请求并自动补上 CORS 头，无需改任何流服务器。
@@ -138,6 +155,7 @@
         <div class="list-head">
           <h2>播放列表</h2>
           <span class="count" id="count">0 条</span>
+          <button class="btn small" id="btn-relock" title="重新输入访问密码">切换密码</button>
         </div>
         <ul class="playlist" id="playlist"></ul>
         <div class="hint">
@@ -171,7 +189,10 @@
 })();
 
 /* ========== 状态 ========== */
-var STORAGE_KEY = 'flv_playlist_v1';
+// 播放列表只存在服务端 Netlify Database（Postgres），浏览器不做本地存储
+var API_BASE = /(^|\.)netlify\.app$/i.test(location.hostname) ? '' : 'https://flv-list-h6k1dpme.netlify.app';
+var API_URL = API_BASE + '/api/playlist';
+var accessPw = '';        // 访问密码，只保存在内存里，不写 localStorage
 var playlist = [];        // [{id, url, note, live, createdAt}]
 var currentId = null;     // 当前播放条目
 var player = null;        // flvjs player
@@ -193,18 +214,47 @@ function setStatus(msg, isErr) {
   els.status.textContent = msg || '';
   els.status.className = 'status' + (isErr ? ' err' : '');
 }
-function save() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(playlist)); } catch (e) {}
-}
-function load() {
-  try {
-    var raw = localStorage.getItem(STORAGE_KEY);
-    var arr = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(arr)) {
-      playlist = arr.filter(function (it) { return it && typeof it.url === 'string' && it.url; })
-        .map(function (it) { return { id: it.id || uid(), url: it.url, note: it.note || '', live: !!it.live, createdAt: it.createdAt || Date.now() }; });
+function apiJson(r) {
+  return r.text().then(function (t) {
+    var j = null;
+    try { j = JSON.parse(t); } catch (e) {}
+    if (!r.ok) {
+      var err = new Error((j && j.error) || ('HTTP ' + r.status + ' ' + t));
+      err.status = r.status;
+      throw err;
     }
-  } catch (e) { playlist = []; }
+    return j;
+  });
+}
+function authHeaders(extra) {
+  return Object.assign({ 'X-Access-Password': accessPw }, extra || {});
+}
+function apiList() {
+  return fetch(API_URL, { cache: 'no-store', headers: authHeaders() }).then(apiJson).then(function (j) { return (j && Array.isArray(j.items)) ? j.items : []; });
+}
+function apiAdd(payload) {
+  return fetch(API_URL, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(payload) }).then(apiJson);
+}
+function apiUpdate(id, note) {
+  return fetch(API_URL, { method: 'PUT', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ id: id, note: note }) }).then(apiJson);
+}
+function apiDelete(id) {
+  return fetch(API_URL + '?id=' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() }).then(apiJson);
+}
+function normalizeItem(it) {
+  return { id: it.id || uid(), url: it.url, note: it.note || '', live: !!it.live, createdAt: it.createdAt || Date.now() };
+}
+function loadList() {
+  return apiList().then(function (items) {
+    playlist = items.map(normalizeItem);
+    setStatus('');
+    render();
+  }).catch(function (e) {
+    playlist = [];
+    if (e.status === 401) setStatus('访问密码错误：播放列表不可用（点“切换密码”可重新输入）', true);
+    else setStatus('读取播放列表失败：' + e.message, true);
+    render();
+  });
 }
 
 /* ========== 渲染列表 ========== */
@@ -322,15 +372,21 @@ function addItem() {
   if (!url) { els.inUrl.focus(); setStatus('请先填写 FLV 链接', true); return; }
   if (!/^(https?|wss?):\/\//i.test(url)) { setStatus('链接需要以 http://、https://、ws:// 或 wss:// 开头', true); return; }
   var live = els.inLive.checked || /^wss?:\/\//i.test(url);
-  var it = { id: uid(), url: url, note: els.inNote.value.trim(), live: live, createdAt: Date.now() };
-  playlist.unshift(it);
-  save();
-  els.inUrl.value = '';
-  els.inNote.value = '';
-  els.inLive.checked = false;
-  setStatus('');
-  render();
-  playItem(it);
+  var note = els.inNote.value.trim();
+  els.btnAdd.disabled = true;
+  setStatus('保存中...');
+  apiAdd({ url: url, note: note, live: live }).then(function (res) {
+    var it = normalizeItem(res.item);
+    playlist.unshift(it);
+    els.inUrl.value = '';
+    els.inNote.value = '';
+    els.inLive.checked = false;
+    setStatus('');
+    render();
+    playItem(it);
+  }).catch(function (e) {
+    setStatus('添加失败：' + e.message, true);
+  }).then(function () { els.btnAdd.disabled = false; });
 }
 
 /* ========== 事件 ========== */
@@ -345,10 +401,11 @@ els.list.addEventListener('click', function (e) {
   if (t.closest('.btn-del')) {
     e.stopPropagation();
     var victim = findItem(id);
-    playlist = playlist.filter(function (x) { return x.id !== id; });
-    save();
-    if (currentId === id) { stopPlayback(); } else { render(); }
-    setStatus(victim && victim.note ? ('已删除：' + victim.note) : '已删除条目');
+    apiDelete(id).then(function () {
+      playlist = playlist.filter(function (x) { return x.id !== id; });
+      if (currentId === id) { stopPlayback(); } else { render(); }
+      setStatus(victim && victim.note ? ('已删除：' + victim.note) : '已删除条目');
+    }).catch(function (err) { setStatus('删除失败：' + err.message, true); });
     return;
   }
   if (t.closest('.btn-edit')) {
@@ -378,10 +435,13 @@ els.list.addEventListener('click', function (e) {
 function saveNoteFromInput(id) {
   var inp = els.list.querySelector('.note-input');
   if (!inp) return;
-  var it = findItem(id);
-  if (it) { it.note = inp.value.trim(); save(); }
-  editingId = null;
-  render();
+  var note = inp.value.trim();
+  apiUpdate(id, note).then(function () {
+    var it = findItem(id);
+    if (it) it.note = note;
+    editingId = null;
+    render();
+  }).catch(function (e) { setStatus('保存备注失败：' + e.message, true); });
 }
 // 备注输入框里按回车保存 / Esc 取消
 els.list.addEventListener('keydown', function (e) {
@@ -391,8 +451,28 @@ els.list.addEventListener('keydown', function (e) {
   if (e.key === 'Escape') { editingId = null; render(); }
 });
 
+/* ========== 访问密码门 ========== */
+var gateEl = document.getElementById('gate');
+var gatePw = document.getElementById('gate-pw');
+var gateMsg = document.getElementById('gate-msg');
+function enterWithPassword() {
+  var pw = gatePw.value;
+  if (!pw) { gateMsg.textContent = '请输入访问密码'; return; }
+  accessPw = pw;
+  gateEl.style.display = 'none';
+  gateMsg.textContent = '';
+  render();
+  loadList();
+}
+document.getElementById('gate-enter').addEventListener('click', enterWithPassword);
+gatePw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); enterWithPassword(); } });
+document.getElementById('btn-relock').addEventListener('click', function () {
+  accessPw = ''; playlist = []; gatePw.value = ''; gateMsg.textContent = '';
+  destroyPlayer(); currentId = null; els.now.innerHTML = ''; setStatus(''); render();
+  gateEl.style.display = 'flex'; gatePw.focus();
+});
+
 /* ========== 初始化 ========== */
-load();
 render();
 
 // 检测是否运行在本地代理服务下（flv_proxy.js 提供 /ping 与 /proxy），是则所有 http(s) 流走同源代理
@@ -401,7 +481,7 @@ render();
     document.getElementById('warn-file').style.display = 'block';
     return;
   }
-  if (location.protocol === 'https:' && /\.netlify\.app$/i.test(location.hostname)) {
+  if (location.protocol === 'https:' && (/(^|\.)netlify\.app$/i.test(location.hostname) || location.hostname === 'xiaochaoge.us.ci')) {
     // HTTPS 页面拉不了 HTTP 流（Mixed Content）：固定走同源 /proxy（Netlify Edge Function 转发，服务端拉流不受限制）
     proxyMode = true;
     document.getElementById('proxy-badge').style.display = 'inline-block';
