@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>FLV 播放列表</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #0d1117; color: #e6edf3; min-height: 100vh;
+  }
+  .app { max-width: 1180px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; font-weight: 700; margin-bottom: 4px; letter-spacing: .5px; }
+  .sub { font-size: 12px; color: #8b949e; margin-bottom: 18px; }
+  .warn { background: #2d1b00; border: 1px solid #9e6a03; color: #e3b341; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.7; margin-bottom: 14px; }
+  .warn a { color: #58a6ff; }
+  .warn code { background: #21262d; padding: 1px 5px; border-radius: 4px; font-size: 12px; color: #e6edf3; }
+  .badge-ok { display: inline-block; font-size: 11px; color: #3fb950; border: 1px solid #3fb95066; border-radius: 10px; padding: 1px 7px; margin-left: 6px; vertical-align: middle; }
+  .layout { display: flex; gap: 18px; align-items: flex-start; }
+  @media (max-width: 860px) { .layout { flex-direction: column; } }
+
+  /* 播放器 */
+  .player-col { flex: 1; min-width: 0; }
+  .video-wrap {
+    position: relative; background: #000; border-radius: 12px; overflow: hidden;
+    aspect-ratio: 16 / 9; border: 1px solid #21262d;
+  }
+  video { width: 100%; height: 100%; display: block; background: #000; }
+  .video-empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 8px; color: #6e7681;
+    font-size: 14px; pointer-events: none;
+  }
+  .video-empty .icon { font-size: 40px; }
+  .now-playing { margin-top: 10px; font-size: 13px; color: #8b949e; min-height: 20px; word-break: break-all; }
+  .now-playing b { color: #e6edf3; }
+  .status { margin-top: 4px; font-size: 12px; color: #8b949e; min-height: 18px; }
+  .status.err { color: #ff7b72; }
+
+  /* 侧栏表单与播放列表 */
+  .side-col { width: 380px; flex-shrink: 0; }
+  @media (max-width: 860px) { .side-col { width: 100%; } }
+  .panel { background: #161b22; border: 1px solid #21262d; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .panel h2 { font-size: 14px; margin-bottom: 10px; color: #e6edf3; font-weight: 600; }
+  label.fld { display: block; font-size: 12px; color: #8b949e; margin: 10px 0 4px; }
+  input[type="text"], input[type="url"], textarea {
+    width: 100%; background: #0d1117; border: 1px solid #30363d; border-radius: 8px;
+    color: #e6edf3; padding: 9px 11px; font-size: 14px; font-family: inherit; outline: none;
+  }
+  input:focus, textarea:focus { border-color: #58a6ff; box-shadow: 0 0 0 2px rgba(88,166,255,.25); }
+  textarea { resize: vertical; min-height: 60px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #c9d1d9; margin-top: 10px; cursor: pointer; user-select: none; }
+  .check input { width: 16px; height: 16px; accent-color: #58a6ff; }
+  .btn {
+    border: 1px solid #30363d; background: #21262d; color: #e6edf3;
+    border-radius: 8px; padding: 9px 14px; font-size: 14px; font-family: inherit;
+    cursor: pointer; transition: background .15s, border-color .15s; white-space: nowrap;
+  }
+  .btn:hover { background: #30363d; }
+  .btn.primary { background: #238636; border-color: #2ea043; font-weight: 600; }
+  .btn.primary:hover { background: #2ea043; }
+  .btn.small { padding: 5px 9px; font-size: 12px; }
+  .btn.danger:hover { background: #da3633; border-color: #f85149; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .add-row { display: flex; gap: 8px; margin-top: 12px; }
+  .add-row .btn.primary { flex: 1; }
+
+  /* 列表 */
+  .list-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .list-head h2 { margin-bottom: 0; }
+  .count { font-size: 12px; color: #8b949e; }
+  ul.playlist { list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 52vh; overflow-y: auto; padding-right: 2px; }
+  ul.playlist::-webkit-scrollbar { width: 6px; }
+  ul.playlist::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+  li.item {
+    background: #0d1117; border: 1px solid #21262d; border-radius: 10px; padding: 10px 10px 8px;
+    cursor: pointer; transition: border-color .15s, background .15s; position: relative;
+  }
+  li.item:hover { border-color: #388bfd66; }
+  li.item.active { border-color: #58a6ff; background: #0f1b2d; }
+  .item-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .idx { font-size: 11px; color: #6e7681; min-width: 18px; }
+  .title { font-size: 14px; font-weight: 600; color: #e6edf3; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid #30363d; color: #8b949e; white-space: nowrap; }
+  .badge.live { color: #f85149; border-color: #f8514966; }
+  .u-line { font-size: 11px; color: #6e7681; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
+  .item-actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .empty-list { text-align: center; color: #6e7681; font-size: 13px; padding: 24px 0; }
+  .note-edit { display: flex; gap: 6px; margin-top: 6px; }
+  .note-edit input { font-size: 13px; padding: 6px 8px; }
+  .hint { font-size: 11px; color: #6e7681; line-height: 1.6; margin-top: 10px; }
+  .hint code { background: #21262d; padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>FLV 播放列表</h1>
+  <div class="sub">添加 FLV 链接、写备注，点击条目即可播放 · 数据保存在本机浏览器 localStorage<span id="proxy-badge" class="badge-ok" style="display:none">本地代理已启用</span></div>
+  <div id="warn-file" class="warn" style="display:none">
+    当前页面以 <code>file://</code> 方式打开，浏览器会以 <code>origin: null</code> 跨域拉流，只要流服务器没回 <code>Access-Control-Allow-Origin</code> 就会被 CORS 拦截。<br>
+    解决办法：在本文件同目录运行 <code>node flv_proxy.js</code>，然后改用 <a href="http://127.0.0.1:8899/" target="_blank">http://127.0.0.1:8899/</a> 打开本页——页面会通过同源 <code>/proxy?url=</code> 转发请求并自动补上 CORS 头，无需改任何流服务器。
+  </div>
+
+  <div class="layout">
+    <!-- 播放器 -->
+    <div class="player-col">
+      <div class="video-wrap">
+        <video id="video" controls playsinline></video>
+        <div class="video-empty" id="video-empty">
+          <div class="icon">▶</div>
+          <div>从右侧播放列表选择一个 FLV 链接开始播放</div>
+        </div>
+      </div>
+      <div class="now-playing" id="now-playing"></div>
+      <div class="status" id="status"></div>
+    </div>
+
+    <!-- 侧栏 -->
+    <div class="side-col">
+      <div class="panel">
+        <h2>添加播放条目</h2>
+        <label class="fld" for="in-url">FLV 链接（http(s):// 或 ws(s)://）</label>
+        <input type="text" id="in-url" placeholder="http://example.com/live/stream.flv 或 https://.../demo.flv" autocomplete="off">
+        <label class="fld" for="in-note">备注（可选）</label>
+        <textarea id="in-note" placeholder="例如：一楼大厅监控 / 培训录像 2026-12"></textarea>
+        <label class="check"><input type="checkbox" id="in-live"> 这是直播流（isLive）</label>
+        <div class="add-row">
+          <button class="btn primary" id="btn-add">＋ 添加到播放列表</button>
+        </div>
+        <div class="hint">
+          跨域播放时，流服务器需返回 <code>Access-Control-Allow-Origin</code>；直播流地址填 <code>ws://</code> 开头会自动按直播处理。
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="list-head">
+          <h2>播放列表</h2>
+          <span class="count" id="count">0 条</span>
+        </div>
+        <ul class="playlist" id="playlist"></ul>
+        <div class="hint">
+          flv.js 仅支持 <code>H.264 + AAC/MP3</code> 编码的 FLV；页面从 CDN 加载 flv.js 1.6.2，首次使用需联网。
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ========== flv.js 加载（CDN + 备用） ========== */
+(function loadFlvJs() {
+  var cdnList = [
+    'https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js',
+    'https://unpkg.com/flv.js@1.6.2/dist/flv.min.js'
+  ];
+  var idx = 0;
+  function loadNext() {
+    if (idx >= cdnList.length) {
+      setStatus('flv.js 加载失败：请检查网络，或把 flv.min.js 放到本页同目录后把脚本地址改为本地文件', true);
+      return;
+    }
+    var s = document.createElement('script');
+    s.src = cdnList[idx++];
+    s.onload = function () { window.__flvReady = true; if (pendingPlay) { var p = pendingPlay; pendingPlay = null; playItem(p); } };
+    s.onerror = function () { s.remove(); loadNext(); };
+    document.head.appendChild(s);
+  }
+  loadNext();
+})();
+
+/* ========== 状态 ========== */
+var STORAGE_KEY = 'flv_playlist_v1';
+var playlist = [];        // [{id, url, note, live, createdAt}]
+var currentId = null;     // 当前播放条目
+var player = null;        // flvjs player
+var pendingPlay = null;   // 等待 flv.js 加载完成后播放的条目
+var proxyMode = false;    // 页面由 flv_proxy.js 托管时为 true，http(s) 流自动走 /proxy 同源转发
+var editingId = null;     // 正在编辑备注的条目
+var uidSeq = 0;
+
+var $ = function (id) { return document.getElementById(id); };
+var video = $('video');
+var els = {
+  empty: $('video-empty'), now: $('now-playing'), status: $('status'),
+  count: $('count'), list: $('playlist'),
+  inUrl: $('in-url'), inNote: $('in-note'), inLive: $('in-live'), btnAdd: $('btn-add')
+};
+
+function uid() { return 'id_' + Date.now().toString(36) + '_' + (uidSeq++).toString(36); }
+function setStatus(msg, isErr) {
+  els.status.textContent = msg || '';
+  els.status.className = 'status' + (isErr ? ' err' : '');
+}
+function save() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(playlist)); } catch (e) {}
+}
+function load() {
+  try {
+    var raw = localStorage.getItem(STORAGE_KEY);
+    var arr = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(arr)) {
+      playlist = arr.filter(function (it) { return it && typeof it.url === 'string' && it.url; })
+        .map(function (it) { return { id: it.id || uid(), url: it.url, note: it.note || '', live: !!it.live, createdAt: it.createdAt || Date.now() }; });
+    }
+  } catch (e) { playlist = []; }
+}
+
+/* ========== 渲染列表 ========== */
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function shortUrl(u) {
+  return u.length > 60 ? u.slice(0, 57) + '...' : u;
+}
+function render() {
+  els.count.textContent = playlist.length + ' 条';
+  if (!playlist.length) {
+    els.list.innerHTML = '<div class="empty-list">还没有条目，先在上面添加一个 FLV 链接</div>';
+    return;
+  }
+  var html = '';
+  playlist.forEach(function (it, i) {
+    var active = it.id === currentId ? ' active' : '';
+    var title = it.note ? esc(it.note) : '未命名条目 ' + (i + 1);
+    var liveBadge = it.live ? '<span class="badge live">直播</span>' : '<span class="badge">点播</span>';
+    html += '<li class="item' + active + '" data-id="' + esc(it.id) + '">';
+    html += '  <div class="item-top"><span class="idx">' + (i + 1) + '</span><span class="title" title="' + title + '">' + title + '</span>' + liveBadge + '</div>';
+    html += '  <div class="u-line" title="' + esc(it.url) + '">' + esc(it.url) + '</div>';
+    if (editingId === it.id) {
+      html += '  <div class="note-edit"><input type="text" class="note-input" value="' + title.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" placeholder="输入备注"><button class="btn small primary btn-save-note" data-id="' + esc(it.id) + '">保存</button><button class="btn small btn-cancel-note">取消</button></div>';
+    } else {
+      html += '  <div class="item-actions">';
+      html += '    <button class="btn small btn-edit" data-id="' + esc(it.id) + '">改备注</button>';
+      html += '    <button class="btn small btn-copy" data-id="' + esc(it.id) + '">复制链接</button>';
+      html += '    <button class="btn small danger btn-del" data-id="' + esc(it.id) + '">删除</button>';
+      html += '  </div>';
+    }
+    html += '</li>';
+  });
+  els.list.innerHTML = html;
+}
+
+/* ========== 播放 ========== */
+function destroyPlayer() {
+  if (player) {
+    try { player.pause(); } catch (e) {}
+    try { player.unload(); } catch (e) {}
+    try { player.detachMediaElement(); } catch (e) {}
+    try { player.destroy(); } catch (e) {}
+    player = null;
+  }
+  try { video.removeAttribute('src'); video.load(); } catch (e) {}
+}
+function findItem(id) {
+  for (var i = 0; i < playlist.length; i++) if (playlist[i].id === id) return playlist[i];
+  return null;
+}
+function playItem(it) {
+  if (!it) return;
+  if (!window.__flvReady || typeof flvjs === 'undefined') {
+    pendingPlay = it;
+    setStatus('正在加载 flv.js，稍候自动开始播放...');
+    return;
+  }
+  if (typeof flvjs.isSupported === 'function' && !flvjs.isSupported()) {
+    setStatus('当前浏览器不支持 Media Source Extensions，无法播放 FLV（请换用新版 Chrome / Edge / Firefox）', true);
+    return;
+  }
+  currentId = it.id;
+  render();
+  destroyPlayer();
+
+  var isLive = it.live || /^wss?:\/\//i.test(it.url);
+  var playUrl = it.url;
+  if (proxyMode && /^https?:\/\//i.test(it.url)) {
+    playUrl = '/proxy?url=' + encodeURIComponent(it.url);   // 同源代理：绕开 CORS，由本地 Node 服务补头并跟随 302
+  }
+  els.now.innerHTML = '<b>正在播放：</b>' + esc(it.note || it.url) + (proxyMode ? ' <span class="badge">经本地代理</span>' : '');
+  setStatus('加载中...');
+
+  try {
+    player = flvjs.createPlayer(
+      { type: 'flv', url: playUrl, isLive: isLive, hasAudio: true, hasVideo: true, cors: true },
+      // enableWorker 必须为 false：CDN 版 flv.js 1.6.2 的 webworkify blob Worker 在部分浏览器会抛
+      // "Class extends value undefined is not a constructor or null"，禁用后转封装在主线程执行
+      { enableWorker: false, enableStashBuffer: false, lazyLoad: !isLive, lazyLoadMaxDuration: 3 * 60, seekType: 'range', autoCleanupSourceBuffer: true }
+    );
+    player.on(flvjs.Events.ERROR, function (errType, errDetail) {
+      setStatus('播放出错：' + errType + ' / ' + errDetail + '（检查链接是否有效、编码是否 H.264+AAC、跨域是否允许）', true);
+    });
+    player.on(flvjs.Events.STATISTICS_INFO, function (info) {
+      if (info && info.speed) setStatus('播放中 · 速度 ' + (info.speed / 1024).toFixed(0) + ' KB/s');
+    });
+    player.on(flvjs.Events.MEDIA_INFO, function (mi) {
+      if (mi && mi.width) setStatus('播放中 · ' + mi.width + '×' + mi.height + ' · ' + (mi.videoCodec || '') + ' ' + (mi.audioCodec || ''));
+    });
+    player.attachMediaElement(video);
+    player.load();
+    var p = player.play();
+    if (p && p.catch) p.catch(function () { setStatus('已加载，请点击播放按钮（浏览器自动播放受限）'); });
+    els.empty.style.display = 'none';
+  } catch (e) {
+    setStatus('初始化播放器失败：' + e.message, true);
+  }
+}
+function stopPlayback() {
+  destroyPlayer();
+  currentId = null;
+  els.now.innerHTML = '';
+  els.empty.style.display = 'flex';
+  setStatus('');
+  render();
+}
+
+/* ========== 增删改 ========== */
+function addItem() {
+  var url = els.inUrl.value.trim();
+  if (!url) { els.inUrl.focus(); setStatus('请先填写 FLV 链接', true); return; }
+  if (!/^(https?|wss?):\/\//i.test(url)) { setStatus('链接需要以 http://、https://、ws:// 或 wss:// 开头', true); return; }
+  var live = els.inLive.checked || /^wss?:\/\//i.test(url);
+  var it = { id: uid(), url: url, note: els.inNote.value.trim(), live: live, createdAt: Date.now() };
+  playlist.unshift(it);
+  save();
+  els.inUrl.value = '';
+  els.inNote.value = '';
+  els.inLive.checked = false;
+  setStatus('');
+  render();
+  playItem(it);
+}
+
+/* ========== 事件 ========== */
+els.btnAdd.addEventListener('click', addItem);
+els.inUrl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.inNote.focus(); } });
+
+els.list.addEventListener('click', function (e) {
+  var li = e.target.closest('li.item');
+  if (!li) return;
+  var id = li.getAttribute('data-id');
+  var t = e.target;
+  if (t.closest('.btn-del')) {
+    e.stopPropagation();
+    var victim = findItem(id);
+    playlist = playlist.filter(function (x) { return x.id !== id; });
+    save();
+    if (currentId === id) { stopPlayback(); } else { render(); }
+    setStatus(victim && victim.note ? ('已删除：' + victim.note) : '已删除条目');
+    return;
+  }
+  if (t.closest('.btn-edit')) {
+    e.stopPropagation();
+    editingId = id;
+    render();
+    var inp = els.list.querySelector('.note-input');
+    if (inp) { inp.focus(); inp.select(); }
+    return;
+  }
+  if (t.closest('.btn-cancel-note')) { e.stopPropagation(); editingId = null; render(); return; }
+  if (t.closest('.btn-save-note')) { e.stopPropagation(); saveNoteFromInput(id); return; }
+  if (t.closest('.btn-copy')) {
+    e.stopPropagation();
+    var cp = findItem(id);
+    if (cp && navigator.clipboard) {
+      navigator.clipboard.writeText(cp.url).then(function () { setStatus('链接已复制'); }, function () { setStatus('复制失败，请手动选择链接文本', true); });
+    }
+    return;
+  }
+  if (editingId) return;
+  // 点击条目本体 → 播放
+  var it = findItem(id);
+  if (it) playItem(it);
+});
+
+function saveNoteFromInput(id) {
+  var inp = els.list.querySelector('.note-input');
+  if (!inp) return;
+  var it = findItem(id);
+  if (it) { it.note = inp.value.trim(); save(); }
+  editingId = null;
+  render();
+}
+// 备注输入框里按回车保存 / Esc 取消
+els.list.addEventListener('keydown', function (e) {
+  var inp = e.target.closest('.note-input');
+  if (!inp) return;
+  if (e.key === 'Enter') { e.preventDefault(); var li = inp.closest('li.item'); if (li) saveNoteFromInput(li.getAttribute('data-id')); }
+  if (e.key === 'Escape') { editingId = null; render(); }
+});
+
+/* ========== 初始化 ========== */
+load();
+render();
+
+// 检测是否运行在本地代理服务下（flv_proxy.js 提供 /ping 与 /proxy），是则所有 http(s) 流走同源代理
+(function detectProxy() {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+    document.getElementById('warn-file').style.display = 'block';
+    return;
+  }
+  if (location.protocol === 'https:' && /\.netlify\.app$/i.test(location.hostname)) {
+    // HTTPS 页面拉不了 HTTP 流（Mixed Content）：固定走同源 /proxy（Netlify Edge Function 转发，服务端拉流不受限制）
+    proxyMode = true;
+    document.getElementById('proxy-badge').style.display = 'inline-block';
+    document.getElementById('proxy-badge').textContent = '同源代理已启用';
+    return;
+  }
+  fetch('/ping').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (j && j.service === 'flv-proxy') {
+      proxyMode = true;
+      document.getElementById('proxy-badge').style.display = 'inline-block';
+    }
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>
