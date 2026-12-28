@@ -85,6 +85,9 @@
   .title { font-size: 14px; font-weight: 600; color: #e6edf3; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid #30363d; color: #8b949e; white-space: nowrap; }
   .badge.live { color: #f85149; border-color: #f8514966; }
+  .badge.ok { color: #3fb950; border-color: #3fb95066; }
+  .badge.off { color: #f85149; border-color: #f8514966; }
+  .list-head .tools { display: flex; gap: 6px; align-items: center; }
   .u-line { font-size: 11px; color: #6e7681; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
   .item-actions { display: flex; gap: 6px; justify-content: flex-end; }
   .empty-list { text-align: center; color: #6e7681; font-size: 13px; padding: 24px 0; }
@@ -155,7 +158,10 @@
         <div class="list-head">
           <h2>播放列表</h2>
           <span class="count" id="count">0 条</span>
-          <button class="btn small" id="btn-relock" title="重新输入访问密码">切换密码</button>
+          <span class="tools">
+            <button class="btn small" id="btn-check" title="逐个测试播放列表里的链接，能播的标在线，不能播的标离线">刷新检测</button>
+            <button class="btn small" id="btn-relock" title="重新输入访问密码">切换密码</button>
+          </span>
         </div>
         <ul class="playlist" id="playlist"></ul>
         <div class="hint">
@@ -242,7 +248,12 @@ function apiDelete(id) {
   return fetch(API_URL + '?id=' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() }).then(apiJson);
 }
 function normalizeItem(it) {
-  return { id: it.id || uid(), url: it.url, note: it.note || '', live: !!it.live, createdAt: it.createdAt || Date.now() };
+  return {
+    id: it.id || uid(), url: it.url, note: it.note || '', live: !!it.live, createdAt: it.createdAt || Date.now(),
+    online: (it.online === true || it.online === false) ? it.online : null,
+    checkedAt: it.checkedAt || null,
+    detail: it.detail || ''
+  };
 }
 function loadList() {
   return apiList().then(function (items) {
@@ -277,8 +288,11 @@ function render() {
     var active = it.id === currentId ? ' active' : '';
     var title = it.note ? esc(it.note) : '未命名条目 ' + (i + 1);
     var liveBadge = it.live ? '<span class="badge live">直播</span>' : '<span class="badge">点播</span>';
+    var statusBadge = '';
+    if (it.online === true) statusBadge = '<span class="badge ok">在线</span>';
+    else if (it.online === false) statusBadge = '<span class="badge off">离线</span>';
     html += '<li class="item' + active + '" data-id="' + esc(it.id) + '">';
-    html += '  <div class="item-top"><span class="idx">' + (i + 1) + '</span><span class="title" title="' + title + '">' + title + '</span>' + liveBadge + '</div>';
+    html += '  <div class="item-top"><span class="idx">' + (i + 1) + '</span><span class="title" title="' + title + '">' + title + '</span>' + statusBadge + liveBadge + '</div>';
     html += '  <div class="u-line" title="' + esc(it.url) + '">' + esc(it.url) + '</div>';
     if (editingId === it.id) {
       html += '  <div class="note-edit"><input type="text" class="note-input" value="' + title.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" placeholder="输入备注"><button class="btn small primary btn-save-note" data-id="' + esc(it.id) + '">保存</button><button class="btn small btn-cancel-note">取消</button></div>';
@@ -471,6 +485,26 @@ document.getElementById('btn-relock').addEventListener('click', function () {
   destroyPlayer(); currentId = null; els.now.innerHTML = ''; setStatus(''); render();
   gateEl.style.display = 'flex'; gatePw.focus();
 });
+
+/* ========== 刷新检测：逐个测试播放列表链接，在线/离线 ========== */
+function checkAll() {
+  var btn = document.getElementById('btn-check');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '检测中…';
+  setStatus('正在检测播放列表...（' + playlist.length + ' 条，最多约 6 秒）');
+  fetch(API_URL + '?check=1', { cache: 'no-store', headers: authHeaders() }).then(apiJson).then(function (j) {
+    var items = (j && j.items) || [];
+    playlist = items.map(normalizeItem);
+    render();
+    var nOn = items.filter(function (x) { return x.online === true; }).length;
+    setStatus('检测完成：在线 ' + nOn + ' / 共 ' + items.length + ' 条');
+  }).catch(function (e) {
+    if (e.status === 401) setStatus('访问密码错误：无法检测（请点“切换密码”重新输入）', true);
+    else setStatus('检测失败：' + e.message, true);
+  }).then(function () { btn.disabled = false; btn.textContent = '刷新检测'; });
+}
+document.getElementById('btn-check').addEventListener('click', checkAll);
 
 /* ========== 初始化 ========== */
 render();
